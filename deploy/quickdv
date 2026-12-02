@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# quickdv — launch the transcode TUI in the quickdv container (host side).
+#
+# The media dir is mounted at /data inside the container; the TUI browses it and
+# runs the pipeline (ffmpeg / dovi_tool / mkvmerge) right there. Relative input
+# and output paths resolve against /data.
+#
+#   quickdv <media-dir>                        open the TUI (browse + transcode)
+#   quickdv <media-dir> -run in [out]          headless: transcode in, no TUI
+#   quickdv -run in [out]                      same, media dir from $MEDIA
+#
+# Extra args after the media dir are forwarded verbatim to the TUI, e.g.:
+#   quickdv /media -run movie.mkv -pipeline dv /media/out
+#
+# env: MEDIA (default media dir), DEVICE (QSV render node), IMAGE (image tag).
+set -euo pipefail
+
+IMAGE="${IMAGE:-quickdv:local}"
+DEVICE="${DEVICE:-/dev/dri/renderD128}"
+
+usage() {
+  cat >&2 <<EOF
+usage: quickdv <media-dir> [args... | -run <input> [outdir] [-pipeline dv|4k]]
+       quickdv -run <input> [outdir]        (media dir from \$MEDIA)
+
+  <media-dir>  host directory to mount at /data (must exist)
+  -run         headless: transcode <input> [outdir] and exit, no TUI
+  -pipeline    dv (Dolby Vision P7 -> P8.1) or 4k (plain HEVC); default: auto-detect
+  -subs        copy|drop subtitle tracks in the dv/4k output; default: drop
+
+env: MEDIA (default media dir), DEVICE (default $DEVICE), IMAGE (default $IMAGE)
+EOF
+  exit 64
+}
+
+# First non-flag arg is the media dir; the rest are forwarded to the TUI.
+media=""
+rest=()
+for a in "$@"; do
+  if [[ -z "$media" && "$a" != -* ]]; then
+    media="$a"
+  else
+    rest+=("$a")
+  fi
+done
+media="${media:-${MEDIA:-}}"
+[[ -n "$media" ]] || usage
+[[ -d "$media" ]] || { echo "quickdv: $media is not a directory" >&2; exit 64; }
+
+# Drop -it for headless runs (no TTY needed).
+headless=0
+for a in "${rest[@]+"${rest[@]}"}"; do
+  [[ "$a" == "-run" ]] && headless=1
+done
+
+if [[ "$headless" == 1 ]]; then
+  exec docker run --rm --device "$DEVICE" -v "$media:/data" "$IMAGE" "${rest[@]+"${rest[@]}"}"
+else
+  exec docker run --rm -it --device "$DEVICE" -v "$media:/data" "$IMAGE" "${rest[@]+"${rest[@]}"}"
+fi
