@@ -17,6 +17,9 @@
 #       libmfx-gen (oneVPL mfx-gen backend), libigdgmm, libvulkan, libdrm,
 #       libva, and intel-media-va-driver (iHD VA-API driver, non-free)
 #
+# Pinned versions live in deps.env at the repo root. A weekly GitHub Actions
+# workflow (bump-deps.yml) opens a PR when a new BtbN autobuild is published.
+#
 # The TUI owns the pipeline (ffmpeg / dovi_tool / mkvmerge) — there are no
 # shell scripts to mount. The media dir is mounted at /data at run time.
 #
@@ -41,16 +44,11 @@ RUN CGO_ENABLED=0 go build -o /out/quickdv ./cmd/quickdv
 # --- 2. runtime ---------------------------------------------------------------
 FROM debian:trixie
 
-# Pinned deps. Bump a version by changing the args (and re-verifying the sum).
-# ffmpeg: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz
-# dovi_tool: https://github.com/quietvoid/dovi_tool/releases/tag/2.3.4
-ARG FFMPEG_VERSION=n9.1-latest
-ARG FFMPEG_RELEASE=latest
-ARG FFMPEG_SHA256=084244330bb6cf86345a9e9706c95c5dc76a96b8377407ad84c2d7e589d6a803
-ARG DOVI_TOOL_VERSION=2.3.4
-ARG DOVI_TOOL_SHA256=1844258e13c26607b32224bf1fa82b595d3b35949f5467405fda560daad32b3f
+# Pinned deps live in deps.env (at repo root). Bump a version there to update.
+COPY deps.env /deps.env
 
 RUN set -eux; \
+  . /deps.env; \
   # iHD (intel-media-va-driver) lives in non-free on trixie
   sed -i 's/^Components: main$/Components: main non-free-firmware non-free/' /etc/apt/sources.list.d/debian.sources; \
   apt-get update; \
@@ -68,14 +66,17 @@ RUN set -eux; \
   libva-drm2 \
   intel-media-va-driver-non-free; \
   \
-  # ffmpeg (pinned BtbN build, sha256-verified)
-  ffmpeg_name="ffmpeg-${FFMPEG_VERSION}-linux64-gpl-9.1"; \
-  ffmpeg_url="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${ffmpeg_name}.tar.xz"; \
+  # ffmpeg (pinned BtbN build, verified against the release's checksums.sha256)
+  ffmpeg_url="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_NAME}.tar.xz"; \
   curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz "$ffmpeg_url"; \
-  echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c -; \
+  curl -fsL --retry 3 -o /tmp/checksums.sha256 \
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/checksums.sha256"; \
+  grep "  ${FFMPEG_NAME}.tar.xz$" /tmp/checksums.sha256 > /tmp/ffmpeg.sha256; \
+  cd /tmp && sha256sum -c ffmpeg.sha256; \
+  cd -; \
   tar -xJf /tmp/ffmpeg.tar.xz -C /tmp; \
-  install -m 0755 "/tmp/${ffmpeg_name}/bin/ffmpeg"  /usr/local/bin/ffmpeg; \
-  install -m 0755 "/tmp/${ffmpeg_name}/bin/ffprobe" /usr/local/bin/ffprobe; \
+  install -m 0755 "/tmp/${FFMPEG_NAME}/bin/ffmpeg"  /usr/local/bin/ffmpeg; \
+  install -m 0755 "/tmp/${FFMPEG_NAME}/bin/ffprobe" /usr/local/bin/ffprobe; \
   \
   # dovi_tool (pinned musl-static release, sha256-verified)
   dovi_url="https://github.com/quietvoid/dovi_tool/releases/download/${DOVI_TOOL_VERSION}/dovi_tool-${DOVI_TOOL_VERSION}-x86_64-unknown-linux-musl.tar.gz"; \
@@ -84,8 +85,9 @@ RUN set -eux; \
   tar -xzf /tmp/dovi_tool.tar.gz -C /tmp; \
   install -m 0755 /tmp/dovi_tool /usr/local/bin/dovi_tool; \
   \
-  rm -f /tmp/ffmpeg.tar.xz /tmp/dovi_tool.tar.gz /tmp/dovi_tool; \
-  rm -rf "/tmp/ffmpeg-${FFMPEG_VERSION}-linux64-gpl-9.0" /var/lib/apt/lists/*; \
+  rm -f /tmp/ffmpeg.tar.xz /tmp/ffmpeg.sha256 /tmp/checksums.sha256 \
+        /tmp/dovi_tool.tar.gz /tmp/dovi_tool; \
+  rm -rf "/tmp/${FFMPEG_NAME}" /var/lib/apt/lists/*; \
   \
   # build-time smoke checks: everything the pipeline needs must be present
   ffmpeg -hide_banner -encoders 2>/dev/null | grep -q hevc_qsv; \

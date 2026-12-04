@@ -1,0 +1,83 @@
+name: bump-deps
+
+on:
+  schedule:
+    # Every Monday at 06:00 UTC.
+    - cron: '0 6 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump-ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get latest BtbN autobuild
+        id: latest
+        run: |
+          # Find the newest immutable autobuild-* tag.
+          tag=$(curl -fsL "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=10" \
+            | jq -r '.[].tag_name' | grep '^autobuild-' | head -n1)
+          if [ -z "$tag" ]; then
+            echo "No autobuild tag found" >&2
+            exit 1
+          fi
+
+          # Discover the exact asset name for our variant (n9.1, linux64, gpl, static).
+          asset=$(curl -fsL \
+            "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/${tag}" \
+            | jq -r '.assets[].name' \
+            | grep 'ffmpeg-n9\.1-.*-linux64-gpl-9\.1\.tar\.xz$' \
+            | grep -v shared \
+            | head -n1 \
+            | sed 's/\.tar\.xz$//')
+          if [ -z "$asset" ]; then
+            echo "No matching asset found in ${tag}" >&2
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Compare with current pin
+        id: diff
+        run: |
+          current_tag=$(grep '^FFMPEG_RELEASE=' deps.env | cut -d= -f2)
+          echo "current_tag=$current_tag" >> "$GITHUB_OUTPUT"
+          echo "new_tag=${{ steps.latest.outputs.tag }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.latest.outputs.tag }}" != "$current_tag" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump deps.env
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          sed -i "s/^FFMPEG_RELEASE=.*/FFMPEG_RELEASE=${{ steps.latest.outputs.tag }}/" deps.env
+          sed -i "s/^FFMPEG_NAME=.*/FFMPEG_NAME=${{ steps.latest.outputs.asset }}/" deps.env
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add deps.env
+          git commit -m "chore(deps): bump BtbN ffmpeg to ${{ steps.latest.outputs.tag }}"
+
+      - name: Open PR
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: bump-ffmpeg-${{ steps.latest.outputs.tag }}
+          title: "chore(deps): bump BtbN ffmpeg to ${{ steps.latest.outputs.tag }}"
+          body: |
+            Auto-bumped by the weekly dep check.
+
+            The build verifies the tarball against the release's `checksums.sha256`,
+            so no SHA change is needed in this PR.
+
+            Before merging, verify the QSV encode smoke test still passes:
+            ```
+            docker build -t quickdv:local .
+            docker run --rm --device /dev/dri/renderD128 \
+              -v /path/to/media:/data quickdv:local -run test.mkv /data/out
+            ```
