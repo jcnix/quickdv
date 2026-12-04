@@ -1,0 +1,5 @@
+# Only the TUI source is needed by the Dockerfile — ignore everything else
+# (test.mkv alone is ~350 MB and would bloat every build context upload).
+*
+!Dockerfile
+!tui/
