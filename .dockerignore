@@ -2,4 +2,5 @@
 # (test.mkv alone is ~350 MB and would bloat every build context upload).
 *
 !Dockerfile
+!deps.env
 !tui/
