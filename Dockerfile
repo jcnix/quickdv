@@ -42,11 +42,11 @@ RUN CGO_ENABLED=0 go build -o /out/quickdv ./cmd/quickdv
 FROM debian:trixie
 
 # Pinned deps. Bump a version by changing the args (and re-verifying the sum).
-# ffmpeg: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz
+# ffmpeg: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz
 # dovi_tool: https://github.com/quietvoid/dovi_tool/releases/tag/2.3.4
-ARG FFMPEG_VERSION=n9.0-latest
+ARG FFMPEG_VERSION=n9.1-latest
 ARG FFMPEG_RELEASE=latest
-ARG FFMPEG_SHA256=a882195db23a4bfa788dbd5f3072fd2461520e91e501fe17e655f76c4bfd723d
+ARG FFMPEG_SHA256=084244330bb6cf86345a9e9706c95c5dc76a96b8377407ad84c2d7e589d6a803
 ARG DOVI_TOOL_VERSION=2.3.4
 ARG DOVI_TOOL_SHA256=1844258e13c26607b32224bf1fa82b595d3b35949f5467405fda560daad32b3f
 
@@ -69,7 +69,7 @@ RUN set -eux; \
   intel-media-va-driver-non-free; \
   \
   # ffmpeg (pinned BtbN build, sha256-verified)
-  ffmpeg_name="ffmpeg-${FFMPEG_VERSION}-linux64-gpl-9.0"; \
+  ffmpeg_name="ffmpeg-${FFMPEG_VERSION}-linux64-gpl-9.1"; \
   ffmpeg_url="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${ffmpeg_name}.tar.xz"; \
   curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz "$ffmpeg_url"; \
   echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c -; \
