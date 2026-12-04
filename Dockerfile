@@ -68,13 +68,13 @@ RUN set -eux; \
   \
   # ffmpeg (pinned BtbN build, verified against the release's checksums.sha256)
   ffmpeg_url="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${FFMPEG_NAME}.tar.xz"; \
-  curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz "$ffmpeg_url"; \
+  curl -fL --retry 3 -o "/tmp/${FFMPEG_NAME}.tar.xz" "$ffmpeg_url"; \
   curl -fsL --retry 3 -o /tmp/checksums.sha256 \
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/checksums.sha256"; \
   grep "  ${FFMPEG_NAME}.tar.xz$" /tmp/checksums.sha256 > /tmp/ffmpeg.sha256; \
   cd /tmp && sha256sum -c ffmpeg.sha256; \
   cd -; \
-  tar -xJf /tmp/ffmpeg.tar.xz -C /tmp; \
+  tar -xJf "/tmp/${FFMPEG_NAME}.tar.xz" -C /tmp; \
   install -m 0755 "/tmp/${FFMPEG_NAME}/bin/ffmpeg"  /usr/local/bin/ffmpeg; \
   install -m 0755 "/tmp/${FFMPEG_NAME}/bin/ffprobe" /usr/local/bin/ffprobe; \
   \
@@ -85,7 +85,7 @@ RUN set -eux; \
   tar -xzf /tmp/dovi_tool.tar.gz -C /tmp; \
   install -m 0755 /tmp/dovi_tool /usr/local/bin/dovi_tool; \
   \
-  rm -f /tmp/ffmpeg.tar.xz /tmp/ffmpeg.sha256 /tmp/checksums.sha256 \
+  rm -f "/tmp/${FFMPEG_NAME}.tar.xz" /tmp/ffmpeg.sha256 /tmp/checksums.sha256 \
         /tmp/dovi_tool.tar.gz /tmp/dovi_tool; \
   rm -rf "/tmp/${FFMPEG_NAME}" /var/lib/apt/lists/*; \
   \
