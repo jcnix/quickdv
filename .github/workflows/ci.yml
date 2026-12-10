@@ -1,0 +1,47 @@
+# CI: build the TUI and run its unit tests.
+#
+# - push to main -> verify
+# - PRs          -> verify (same checks, nothing is published)
+#
+# The Docker image build is already covered by build-image.yml on the same
+# triggers; the end-to-end test (test/run_test.sh) needs a real Intel Arc GPU
+# host, so it can't run on GitHub-hosted runners.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tui/go.mod
+          cache-dependency-path: tui/go.sum
+
+      - name: gofmt
+        run: |
+          bad=$(gofmt -l .)
+          [ -z "$bad" ] || { echo "::error::not gofmt'd:"; echo "$bad"; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test ./...
