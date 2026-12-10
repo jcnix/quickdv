@@ -32,6 +32,14 @@ jobs:
           go-version-file: tui/go.mod
           cache-dependency-path: tui/go.sum
 
+      - name: gofmt
+        run: |
+          bad=$(gofmt -l .)
+          [ -z "$bad" ] || { echo "::error::not gofmt'd:"; echo "$bad"; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
       - name: Build
         run: go build ./...
 
