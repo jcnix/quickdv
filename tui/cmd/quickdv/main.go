@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"quickdv/internal/app"
 	"quickdv/internal/config"
@@ -54,7 +54,7 @@ func main() {
 		os.Exit(runHeadless(cfg, *pipeline, *subs))
 	}
 
-	p := tea.NewProgram(app.New(cfg), tea.WithAltScreen())
+	p := tea.NewProgram(app.New(cfg))
 	if _, err := p.Run(); err != nil {
 		fatalf("running TUI: %v", err)
 	}
