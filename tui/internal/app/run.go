@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // ftimeRe matches the time= field in ffmpeg -stats lines
@@ -24,7 +24,7 @@ func (m *Model) updateRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.doneCode = msg.Code
 		m.screen = screenResult
 		return m, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "q" {
 			if m.stream != nil {
 				m.stream.Cancel()
