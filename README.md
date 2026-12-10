@@ -10,12 +10,18 @@ every runtime dependency — lives in one Docker image.
 - **Headless** — transcode one file and exit; this is what the end-to-end test
   drives.
 
-## Pipeline (DV P7 → P8.1)
+## Pipelines
 
-dovi_tool extracts the RPU (converted to P8.1) → ffmpeg QSV re-encodes the
-base layer to 10-bit HEVC → dovi_tool injects the RPU → mkvmerge muxes,
-carrying audio (always copied) and the DV side-data through. See
-`docs/SPEC.md` for the full requirements and rationale.
+- **Dolby Vision P7 → P8.1** — converts DV Blu-ray rips to Profile 8.1 while
+  keeping the Dolby Vision look; the RPU is preserved and audio is carried
+  through untouched.
+- **Plain HEVC re-encode** — re-encodes rips with hardware-accelerated Quick
+  Sync, without any Dolby Vision processing; audio (and optionally subtitles)
+  are copied over as-is. For non-DV sources, or to drop DV entirely.
+- **Subtitle extraction** — pulls a PGS subtitle track out of a rip into a
+  standalone `.sup` file (interactive mode only).
+
+See `docs/SPEC.md` for the full details.
 
 ## Layout
 
@@ -35,11 +41,17 @@ carrying audio (always copied) and the DV side-data through. See
 
 ## Requirements
 
-- **Dev machine**: Go (tested with go1.27), Docker/podman, and SSH access to
-  the GPU host.
-- **GPU host**: Docker, an Intel Arc (QSV) render node you can pass via
-  `--device`, and a media directory. The invoking user must be a member of the
-  `render` group.
+- An **Intel Arc GPU with Quick Sync Video (QSV)**, exposed on the host as a
+  render node — `/dev/dri/renderD128` by default. If device access is denied,
+  the calling user typically needs to be in the `render` group.
+- **Docker or podman** on that machine; the container gets the GPU via
+  `--device`.
+- A **media directory** of DV Profile 7 rips, mounted at `/data` inside the
+  container.
+
+The image is self-contained — ffmpeg, dovi_tool, mkvtoolnix, and the QSV driver
+stack all ship inside it — so the host needs nothing beyond a container runtime
+and a working GPU.
 
 ## Quick start
 
