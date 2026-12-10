@@ -1,8 +1,9 @@
 # Build the quickdv container image and push it to GitHub Container Registry.
 #
-# - push to main  -> ghcr.io/jcnix/quickdv:latest + :<short sha>
-# - push a v* tag -> + the tag name (e.g. :v1.2.3)
-# - PRs           -> build only (verifies the image compiles), never pushes
+# - push to main      -> ghcr.io/jcnix/quickdv:latest + :<short sha>
+# - push bubbletea-v2 -> + :testing (validate this branch; never touches latest)
+# - push a v* tag     -> + the tag name (e.g. :v1.2.3)
+# - PRs               -> build only (verifies the image compiles), never pushes
 #
 # Single platform (x86_64 only: the pinned dovi_tool release and the iHD
 # VA-API driver in the image are x86_64), so no cross-compilation.
@@ -10,7 +11,7 @@ name: build-image
 
 on:
   push:
-    branches: [main]
+    branches: [main, bubbletea-v2]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -46,6 +47,7 @@ jobs:
             type=sha
             type=ref,event=tag
             type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=testing,enable=${{ github.ref == 'refs/heads/bubbletea-v2' }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
