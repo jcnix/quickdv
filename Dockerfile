@@ -12,6 +12,8 @@
 #   - BtbN ffmpeg (nearly-static, libvpl embedded) — the SAME pinned build as
 #     the host, so the QSV encoder path is known-good
 #   - dovi_tool (musl-static, pinned release)
+#   - PgsToSrt (pinned release zip) + .NET 8 runtime + libtesseract5/
+#     libleptonica6 + eng tessdata — PGS bitmap subs → SRT OCR
 #   - mkvtoolnix (distro package)
 #   - the shared libs a real hevc_qsv encode dlopens at runtime:
 #       libmfx-gen (oneVPL mfx-gen backend), libigdgmm, libvulkan, libdrm,
@@ -20,7 +22,7 @@
 # Pinned versions live in deps.env at the repo root. A weekly GitHub Actions
 # workflow (bump-deps.yml) opens a PR when a new BtbN autobuild is published.
 #
-# The TUI owns the pipeline (ffmpeg / dovi_tool / mkvmerge) — there are no
+# The TUI owns the pipeline (ffmpeg / dovi_tool / mkvmerge / PgsToSrt) — there are no
 # shell scripts to mount. The media dir is mounted at /data at run time.
 #
 # Run interactively (opens the TUI; adjust --device to your machine's QSV
@@ -56,7 +58,13 @@ RUN set -eux; \
   ca-certificates \
   curl \
   xz-utils \
+  unzip \
   mkvtoolnix \
+  # PgsToSrt OCR stack: libtesseract.so.5 + libleptonica.so.6 natives, plus the
+  # ICU library the .NET runtime requires (trixie has no dotnet apt packages).
+  libtesseract5 \
+  libleptonica6 \
+  libicu76 \
   libstdc++6 \
   libdrm2 \
   libigdgmm12 \
@@ -85,15 +93,44 @@ RUN set -eux; \
   tar -xzf /tmp/dovi_tool.tar.gz -C /tmp; \
   install -m 0755 /tmp/dovi_tool /usr/local/bin/dovi_tool; \
   \
+  # PgsToSrt (pinned GitHub release zip, sha256-verified). Framework-dependent
+  # .NET 8 build; the bundled x64/x86/runtimes payload is Windows-only and gets
+  # dropped — native tesseract/leptonica come from apt instead.
+  pgstosrt_url="https://github.com/Tentacule/PgsToSrt/releases/download/v${PGSTOSRT_VERSION}/PgsToStr-${PGSTOSRT_VERSION}.zip"; \
+  curl -fL --retry 3 -o /tmp/pgstosrt.zip "$pgstosrt_url"; \
+  echo "${PGSTOSRT_SHA256}  /tmp/pgstosrt.zip" | sha256sum -c -; \
+  unzip -q /tmp/pgstosrt.zip -d /opt/pgstosrt; \
+  rm -rf /opt/pgstosrt/x64 /opt/pgstosrt/x86 /opt/pgstosrt/runtimes; \
+  \
+  # .NET runtime (pinned official linux-x64 tarball, sha512-verified).
+  dotnet_url="https://builds.dotnet.microsoft.com/dotnet/Runtime/${DOTNET_VERSION}/dotnet-runtime-${DOTNET_VERSION}-linux-x64.tar.gz"; \
+  curl -fL --retry 3 -o /tmp/dotnet.tar.gz "$dotnet_url"; \
+  echo "${DOTNET_SHA512}  /tmp/dotnet.tar.gz" | sha512sum -c -; \
+  mkdir -p /usr/share/dotnet; \
+  tar -xzf /tmp/dotnet.tar.gz -C /usr/share/dotnet; \
+  ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet; \
+  \
+  # tesseract eng language data (pinned tessdata commit, sha256-verified) into
+  # PgsToSrt's default data dir — no --tesseractdata flag needed at runtime.
+  tessdata_url="https://raw.githubusercontent.com/tesseract-ocr/tessdata/${TESSDATA_COMMIT}/eng.traineddata"; \
+  curl -fL --retry 3 -o /tmp/eng.traineddata "$tessdata_url"; \
+  echo "${TESSDATA_ENG_SHA256}  /tmp/eng.traineddata" | sha256sum -c -; \
+  install -D -m 0644 /tmp/eng.traineddata /opt/pgstosrt/tessdata/eng.traineddata; \
+  \
   rm -f "/tmp/${FFMPEG_NAME}.tar.xz" /tmp/ffmpeg.sha256 /tmp/checksums.sha256 \
-        /tmp/dovi_tool.tar.gz /tmp/dovi_tool; \
+        /tmp/dovi_tool.tar.gz /tmp/dovi_tool /tmp/pgstosrt.zip /tmp/dotnet.tar.gz \
+        /tmp/eng.traineddata; \
   rm -rf "/tmp/${FFMPEG_NAME}" /var/lib/apt/lists/*; \
   \
   # build-time smoke checks: everything the pipeline needs must be present
   ffmpeg -hide_banner -encoders 2>/dev/null | grep -q hevc_qsv; \
   ffprobe -version | head -n1; \
   dovi_tool --version; \
-  mkvmerge --version | head -n1
+  mkvmerge --version | head -n1; \
+  # PgsToSrt must load the .NET runtime + its managed dlls. No pipe, so its exit
+  # code counts (real OCR validation happens on the media host with a real .sup).
+  dotnet /opt/pgstosrt/PgsToSrt.dll --help > /tmp/pgstosrt-help.txt 2>&1; \
+  head -n1 /tmp/pgstosrt-help.txt
 
 # The TUI binary (built in stage 1).
 COPY --from=build /out/quickdv /usr/local/bin/quickdv
