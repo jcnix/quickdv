@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"quickdv/internal/config"
 	"quickdv/internal/host"
@@ -21,9 +21,9 @@ func testModel() *Model {
 	})
 }
 
-func keyEnter() tea.Msg  { return tea.KeyMsg{Type: tea.KeyEnter} }
-func keyEscape() tea.Msg { return tea.KeyMsg{Type: tea.KeyEsc} }
-func keyDown() tea.Msg   { return tea.KeyMsg{Type: tea.KeyDown} }
+func keyEnter() tea.Msg  { return tea.KeyPressMsg{Code: tea.KeyEnter} }
+func keyEscape() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEsc} }
+func keyDown() tea.Msg   { return tea.KeyPressMsg{Code: tea.KeyDown} }
 
 // update drives the model with a message and returns it (dropping the cmd).
 func (m *Model) update(msg tea.Msg) *Model {
@@ -56,7 +56,7 @@ func TestFlowDVSelection(t *testing.T) {
 	if m.pipeline != "dv" {
 		t.Fatalf("pipeline = %q, want dv", m.pipeline)
 	}
-	v := m.View()
+	v := m.View().Content
 	if !strings.Contains(v, "Profile 7") {
 		t.Errorf("pipeline view missing DV info: %q", v)
 	}
@@ -66,7 +66,7 @@ func TestFlowDVSelection(t *testing.T) {
 	if m.screen != screenSettings || len(m.fields) != 5 {
 		t.Fatalf("settings: screen=%d fields=%d", m.screen, len(m.fields))
 	}
-	v = m.View()
+	v = m.View().Content
 	for _, want := range []string{"medium", "22", "hevc_qsv", "/data/transcoded", "drop"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("settings view missing %q", want)
@@ -126,7 +126,7 @@ func TestFlowNonDVPreselects4k(t *testing.T) {
 	if m.pipeline != "dv" {
 		t.Fatalf("switch failed: %q", m.pipeline)
 	}
-	v := m.View()
+	v := m.View().Content
 	if !strings.Contains(v, "doesn't look like DV P7") {
 		t.Errorf("missing dv warning: %q", v)
 	}
@@ -163,7 +163,7 @@ func TestFlowSubsSelection(t *testing.T) {
 	if m.subsLoading || len(m.subs) != 2 {
 		t.Fatalf("subs loading=%v n=%d", m.subsLoading, len(m.subs))
 	}
-	v := m.View()
+	v := m.View().Content
 	for _, want := range []string{"PGS", "[eng]", "English", "French"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("subs view missing %q in:\n%s", want, v)
@@ -182,7 +182,7 @@ func TestFlowTypedPath(t *testing.T) {
 	m = m.update(filesMsg{files: nil})
 	// type an absolute path that is not in the (empty) list
 	for _, r := range []rune("/media/rips/foo.mkv") {
-		m = m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = m.update(tea.KeyPressMsg{Text: string(r), Code: r})
 	}
 	m = m.update(keyEnter())
 	if m.inputPath != "/media/rips/foo.mkv" {
@@ -193,7 +193,7 @@ func TestFlowTypedPath(t *testing.T) {
 	m2.filter.Focus()
 	m2 = m2.update(filesMsg{files: nil})
 	for _, r := range []rune("rips/foo.mkv") {
-		m2 = m2.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m2 = m2.update(tea.KeyPressMsg{Text: string(r), Code: r})
 	}
 	m2 = m2.update(keyEnter())
 	if m2.inputPath != "/data/rips/foo.mkv" {
@@ -215,7 +215,7 @@ func TestViewRunRenders(t *testing.T) {
 		"Step 2: Decoding and re-encoding base layer with hevc_qsv...",
 		"frame=  240 fps=4.0 time=00:04:00.00",
 	}
-	v := m.View()
+	v := m.View().Content
 	for _, want := range []string{"transcoding", "▸ 2 ENCODE", "q — cancel", "Step 2"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("run view missing %q in:\n%s", want, v)
@@ -233,19 +233,19 @@ func TestViewResultRenders(t *testing.T) {
 	m.doneCode = 0
 	m.skipped = true
 	m.logBuf = []string{"SKIP (already exists): /r/a.mkv"}
-	if v := m.View(); !strings.Contains(v, "skipped (output already exists)") {
+	if v := m.View().Content; !strings.Contains(v, "skipped (output already exists)") {
 		t.Errorf("result view: %q", v)
 	}
 	m2 := testModel()
 	m2.screen = screenResult
 	m2.doneCode = 2
-	if v := m2.View(); !strings.Contains(v, "FAILED — exit code 2") {
+	if v := m2.View().Content; !strings.Contains(v, "FAILED — exit code 2") {
 		t.Errorf("result view: %q", v)
 	}
 	m3 := testModel()
 	m3.screen = screenResult
 	m3.cancelled = true
-	if v := m3.View(); !strings.Contains(v, "CANCELLED") {
+	if v := m3.View().Content; !strings.Contains(v, "CANCELLED") {
 		t.Errorf("result view: %q", v)
 	}
 }
@@ -276,19 +276,19 @@ func TestViewPipelineShowsCodec(t *testing.T) {
 
 	// VC-1 Blu-ray → software decode
 	m.probe = &host.ProbeResult{Title: "X", Width: 1920, Height: 1080, Duration: 5400, VideoCodec: "vc1"}
-	if v := m.View(); !strings.Contains(v, "vc1 · software decode") {
+	if v := m.View().Content; !strings.Contains(v, "vc1 · software decode") {
 		t.Errorf("vc1: expected software decode label in:\n%s", v)
 	}
 
 	// HEVC UHD → QSV hw decode
 	m.probe = &host.ProbeResult{Title: "Y", Width: 3840, Height: 2160, Duration: 100, VideoCodec: "hevc"}
-	if v := m.View(); !strings.Contains(v, "hevc · QSV hw decode") {
+	if v := m.View().Content; !strings.Contains(v, "hevc · QSV hw decode") {
 		t.Errorf("hevc: expected QSV hw decode label in:\n%s", v)
 	}
 
 	// Unknown codec → still shows a codec line
 	m.probe = &host.ProbeResult{Title: "Z", Width: 3840, Height: 2160, Duration: 100}
-	if v := m.View(); !strings.Contains(v, "(unknown) · software decode") {
+	if v := m.View().Content; !strings.Contains(v, "(unknown) · software decode") {
 		t.Errorf("unknown: expected codec label in:\n%s", v)
 	}
 }

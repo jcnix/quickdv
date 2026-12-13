@@ -31,8 +31,9 @@ host (GPU server)                        container (quickdv:local)
 
 ## Build
 
-Requires Go (tested with go1.27) and a Docker daemon. The image is built by
-`deploy.sh`; you can also build just the binary for local dev/testing:
+Requires Go ≥ 1.26 (bubbletea v2; tested with go1.27) and a Docker daemon. The
+image is built by `deploy.sh`; you can also build just the binary for local
+dev/testing:
 
 ```sh
 cd tui && go build -o /tmp/quickdv ./cmd/quickdv

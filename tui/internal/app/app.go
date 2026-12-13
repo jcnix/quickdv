@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"quickdv/internal/config"
 	"quickdv/internal/host"
@@ -204,31 +204,36 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the current screen.
-func (m *Model) View() string {
+// View renders the current screen and declares the alternate screen buffer.
+// The six per-screen renderers still return plain strings; View only wraps the
+// active one in a tea.View.
+func (m *Model) View() tea.View {
+	var s string
 	switch m.screen {
 	case screenInput:
-		return m.viewInput()
+		s = m.viewInput()
 	case screenPipeline:
-		return m.viewPipeline()
+		s = m.viewPipeline()
 	case screenSubs:
-		return m.viewSubs()
+		s = m.viewSubs()
 	case screenSettings:
-		return m.viewSettings()
+		s = m.viewSettings()
 	case screenRun:
-		return m.viewRun()
+		s = m.viewRun()
 	case screenResult:
-		return m.viewResult()
+		s = m.viewResult()
 	}
-	return ""
+	v := tea.NewView(s)
+	v.AltScreen = true
+	return v
 }
 
 // --- input screen ------------------------------------------------------------
 
 func (m *Model) updateInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
-	if key, ok := msg.(tea.KeyMsg); ok {
-		switch key.Type {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		switch key.Code {
 		case tea.KeyEsc:
 			return m, tea.Quit
 		case tea.KeyUp:
@@ -331,11 +336,11 @@ func (m *Model) runProbe() tea.Cmd {
 }
 
 func (m *Model) updatePipeline(msg tea.Msg) (tea.Model, tea.Cmd) {
-	key, ok := msg.(tea.KeyMsg)
+	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m, nil
 	}
-	switch key.Type {
+	switch key.Code {
 	case tea.KeyEsc:
 		m.screen = screenInput
 		return m, nil
@@ -388,11 +393,11 @@ func (m *Model) fetchSubs() tea.Cmd {
 }
 
 func (m *Model) updateSubs(msg tea.Msg) (tea.Model, tea.Cmd) {
-	key, ok := msg.(tea.KeyMsg)
+	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m, nil
 	}
-	switch key.Type {
+	switch key.Code {
 	case tea.KeyEsc:
 		m.screen = screenPipeline
 		return m, nil
@@ -548,17 +553,30 @@ func (m *Model) enterSettings() {
 
 func (m *Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
-	if key, ok := msg.(tea.KeyMsg); ok {
-		switch key.Type {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		// Tab and shift+tab share the same key code, so tab navigation needs a
+		// modifier check rather than a plain code switch case.
+		if key.Code == tea.KeyTab {
+			if key.Mod.Contains(tea.ModShift) {
+				m.fields[m.field].Blur()
+				m.field = (m.field - 1 + len(m.fields)) % len(m.fields)
+			} else {
+				m.fields[m.field].Blur()
+				m.field = (m.field + 1) % len(m.fields)
+			}
+			m.fields[m.field].Focus()
+			return m, nil
+		}
+		switch key.Code {
 		case tea.KeyEsc:
 			m.screen = screenPipeline
 			return m, nil
-		case tea.KeyTab, tea.KeyDown:
+		case tea.KeyDown:
 			m.fields[m.field].Blur()
 			m.field = (m.field + 1) % len(m.fields)
 			m.fields[m.field].Focus()
 			return m, nil
-		case tea.KeyShiftTab, tea.KeyUp:
+		case tea.KeyUp:
 			m.fields[m.field].Blur()
 			m.field = (m.field - 1 + len(m.fields)) % len(m.fields)
 			m.fields[m.field].Focus()
@@ -644,9 +662,12 @@ func valueOrDefault(v, def string) string {
 // --- result screen ----------------------------------------------------------------
 
 func (m *Model) updateResult(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyMsg); ok {
-		switch key.Type {
-		case tea.KeyEnter, tea.KeyEsc, tea.KeyCtrlC:
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		switch key.Code {
+		case tea.KeyEnter, tea.KeyEsc:
+			return m, tea.Quit
+		}
+		if key.Code == 'c' && key.Mod.Contains(tea.ModCtrl) {
 			return m, tea.Quit
 		}
 		if key.String() == "q" {
