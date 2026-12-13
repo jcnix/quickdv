@@ -210,7 +210,7 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 
 	// Output path, per pipeline.
 	res := resLabel(height)
-	var out string
+	var out, srtOut, subLang string
 	switch cfg.Pipeline {
 	case "dv", "4k":
 		// Both DV and 4K pipelines now follow the same template:
@@ -222,7 +222,23 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 		}
 		out = filepath.Join(outdir, fmt.Sprintf("%s-%s-%s.mkv", title, res, enc))
 	case "subs":
+		// Language gate up front — before any output is named or written:
+		// English only, and empty means probe reported no language (fall back
+		// to eng). Anything else fails loudly here rather than leaving a .sup
+		// behind that OCR can't use — only eng tessdata ships in the image.
+		subLang = strings.ToLower(strings.TrimSpace(cfg.SubLang))
+		switch subLang {
+		case "", "eng", "en":
+			subLang = "eng"
+		default:
+			r.emit("Error: track language '" + cfg.SubLang + "' is not supported — English (eng) only")
+			return 1
+		}
 		out = filepath.Join(outdir, title+".sup")
+		// The OCR'd SRT carries the transcode pipelines' output base
+		// ({title}-{res}-hevc — 'hevc' because subs never encodes and both
+		// dv/4k produce hevc) plus the language: {transcode-name}.{lang}.srt.
+		srtOut = filepath.Join(outdir, fmt.Sprintf("%s-%s-hevc.%s.srt", title, res, subLang))
 	default:
 		r.emit("Error: unknown pipeline " + cfg.Pipeline + " (want dv, 4k, or subs)")
 		return 1
@@ -232,8 +248,8 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 	// writes two files, so it needs both .sup and .srt — otherwise a failed OCR
 	// would be masked by an old .sup on re-run.
 	outputs := []string{out}
-	if cfg.Pipeline == "subs" {
-		outputs = append(outputs, subsSRTPath(out))
+	if srtOut != "" {
+		outputs = append(outputs, srtOut)
 	}
 	skipAll := true
 	for _, o := range outputs {
@@ -276,7 +292,7 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 			r.emit("Error: " + e1.Error())
 			return 1
 		}
-		return runSubs(r, cfg, in, out, title, ffmpeg, dotnet)
+		return runSubs(r, cfg, in, out, srtOut, subLang, title, ffmpeg, dotnet)
 	}
 	return 0
 }
@@ -389,20 +405,11 @@ const pgstosrtDLL = "/opt/pgstosrt/PgsToSrt.dll"
 
 // runSubs extracts one PGS subtitle track (0:s:<SubTrack>) to a standalone
 // .sup file next to the input (or under cfg.OutDir), then OCRs it with
-// PgsToSrt into a sibling .srt and applies the always-on '|'-to-'I' fix. The
-// track copy is re-encode-free. English only: any other track language fails
-// the run up front, before anything is extracted — only eng tessdata ships in
-// the image, so warn-skip or wrong-model OCR would silently produce junk.
-func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, dotnet string) int {
-	lang := strings.ToLower(strings.TrimSpace(cfg.SubLang))
-	switch lang {
-	case "", "eng", "en":
-		lang = "eng" // empty = probe reported no language; eng is the fallback
-	default:
-		r.emit("Error: track language '" + cfg.SubLang + "' is not supported — English (eng) only")
-		return 1
-	}
-
+// PgsToSrt into the {transcode-name}.{lang}.srt named by the caller, and
+// applies the always-on '|'-to-'I' fix. The track copy is re-encode-free.
+// The caller has already gated the language to English (only eng tessdata
+// ships in the image) before naming any output.
+func runSubs(r *runner, cfg PipelineConfig, in, out, srtOut, lang, title, ffmpeg, dotnet string) int {
 	r.emit("=== EXTRACT: " + title + " (PGS subtitle track " + strconv.Itoa(cfg.SubTrack) + ")")
 	if c := r.step(ffmpeg,
 		"-hide_banner", "-loglevel", "warning",
@@ -414,13 +421,12 @@ func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, dotnet strin
 		return c
 	}
 
-	srt := subsSRTPath(out)
-	r.emit("=== OCR: " + srt)
+	r.emit("=== OCR: " + srtOut)
 	// The native-lib flags match the image's apt natives (libtesseract.so.5 /
 	// libleptonica.so.6); PgsToSrt's defaults (tesseract 4, liblept/lept 5)
 	// look for sonames that don't exist here and dlopen would fail.
 	if c := r.step(dotnet, pgstosrtDLL,
-		"--input", out, "--output", srt,
+		"--input", out, "--output", srtOut,
 		"--tesseractlanguage", lang,
 		"--tesseractversion", "5",
 		"--libleptname", "leptonica", "--libleptversion", "6",
@@ -429,12 +435,12 @@ func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, dotnet strin
 	}
 	// PgsToSrt exits 0 even when OCR fails (verified: bogus input and native-
 	// load failure both land at exit 0), so the output file is the truth.
-	if st, err := os.Stat(srt); err != nil || st.Size() == 0 {
-		r.emit("Error: OCR produced no usable output: " + srt)
+	if st, err := os.Stat(srtOut); err != nil || st.Size() == 0 {
+		r.emit("Error: OCR produced no usable output: " + srtOut)
 		return 1
 	}
 
-	if n, err := fixPipesToI(srt); err != nil {
+	if n, err := fixPipesToI(srtOut); err != nil {
 		r.emit("Error: cannot post-process SRT: " + err.Error())
 		return 1
 	} else if n > 0 {
@@ -443,12 +449,6 @@ func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, dotnet strin
 
 	r.emit("=== DONE: " + out)
 	return 0
-}
-
-// subsSRTPath returns the OCR'd SRT sibling of a .sup output path: same
-// directory and base name, with a .srt extension.
-func subsSRTPath(supPath string) string {
-	return strings.TrimSuffix(supPath, filepath.Ext(supPath)) + ".srt"
 }
 
 // fixPipesToI replaces every '|' in an OCR'd subtitle file with 'I' (the

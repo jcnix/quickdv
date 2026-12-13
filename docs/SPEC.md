@@ -27,7 +27,7 @@ The DV conversion exists because:
 ## Outputs
 - **dv**: MKV container, **Dolby Vision Profile 8.1** (10-bit SDR HEVC base layer + DV RPU); the source's RPU is carried into the output, converted to Profile 8.1 format
 - **4k**: MKV container with re-encoded video and stream-copied audio (plus subtitle tracks when `subs = copy`)
-- **subs**: a standalone `{title}.sup` plus an OCR'd `{title}.srt` (PgsToSrt) next to it
+- **subs**: a standalone `{title}.sup` plus an OCR'd SRT (PgsToSrt) next to it, named `{transcode-name}.{lang}.srt` — the dv/4k output base (`{title}-{res}-hevc`) with a language suffix, e.g. `Dune.2021-4KUHD-hevc.eng.srt`
 - Output directory: the TUI has an out-dir settings field seeded from `OUT_DIR` (default `/data/transcoded`); headless takes an optional `[outdir]` positional argument. An empty out dir means "next to the input" for both
 - Filename (dv/4k) follows the template `{title}-{resolution}-{codec}.mkv`, where `{title}` is the input's container title (sanitized: `/` → space, whitespace collapsed/trimmed), falling back to the input's basename when no title tag is present. `{resolution}` is a short label derived from the source height (`4KUHD`, `1080p`, …); `{codec}` is always `hevc` for dv and derived from the encoder for 4k (`hevc_qsv` → `hevc`)
 - Skip when the pipeline's output(s) already exist non-empty (safe to re-run). The `subs` pipeline counts both files, so a failed OCR re-runs instead of being masked by an old `.sup`. Intermediates for dv/4k are built under `{outdir}/.cache/` and renamed into place on success
@@ -46,7 +46,7 @@ The DV conversion exists because:
 ## Subtitles
 - Dropped from the output by default
 - Per-run opt-in to keep them (stream-copied, never transcoded): the TUI `subs` settings field, `-subs copy` (headless), or the `SUBS=copy` env var — all take `copy` or `drop` (default `drop`)
-- Implemented: extract a chosen PGS subtitle track to a standalone `{title}.sup`, then OCR it into a sibling `{title}.srt` with PgsToSrt (the `subs` pipeline, TUI-only)
+- Implemented: extract a chosen PGS subtitle track to a standalone `{title}.sup`, then OCR it into an SRT named `{transcode-name}.{lang}.srt` — the `{title}-{res}-hevc` base the dv/4k pipelines would give this input, plus the language suffix (the `subs` pipeline, TUI-only)
 - OCR is **English only**: an empty reported language falls back to `eng`; any other track language fails the run up front (`Error: track language '<lang>' is not supported — English (eng) only`), before anything is extracted — only eng.traineddata ships in the image, so warn-skip or wrong-model OCR would silently produce junk
 - An always-on post-fix turns every `|` in the SRT into `I` (tesseract regularly misreads standalone capital-I glyphs as pipes); replaces the old manual `pgstosrt.sh` sed step, no config knob
 
@@ -75,7 +75,7 @@ One ffmpeg pass: decode the input (QSV where supported, software otherwise), re-
 
 1. **Extract** — copies one PGS track out of the rip into a standalone `{title}.sup`: `ffmpeg -map 0:s:<n> -c:s copy`. The TUI lists the input's PGS tracks (with language/title) to pick from; headless rejects the pipeline.
 2. **Language gate** — English only: empty / `eng` / `en` proceed with eng; any other track language fails the run before extraction (only eng data ships).
-3. **OCR** — PgsToSrt ([Tentacule/PgsToSrt](https://github.com/Tentacule/PgsToSrt), AGPL-3.0, pinned GitHub release zip) converts the `.sup` to a sibling `{title}.srt`: `dotnet PgsToSrt.dll --input …sup --output …srt --tesseractlanguage eng`. It runs on the .NET 8 runtime baked into the image (pinned tarball), with tesseract/leptonica natives from Debian apt and eng.traineddata from the official tesseract-ocr/tessdata repo (Apache-2.0, pinned commit) — see README's Third-party note for the AGPL attribution. Because PgsToSrt exits 0 even when OCR fails, the pipeline checks that a non-empty `.srt` exists rather than trusting the exit code.
+3. **OCR** — PgsToSrt ([Tentacule/PgsToSrt](https://github.com/Tentacule/PgsToSrt), AGPL-3.0, pinned GitHub release zip) converts the `.sup` to an OCR'd SRT named `{transcode-name}.{lang}.srt` (the transcode-style output base `{title}-{res}-hevc` plus the resolved language): `dotnet PgsToSrt.dll --input …sup --output …srt --tesseractlanguage eng`. It runs on the .NET 8 runtime baked into the image (pinned tarball), with tesseract/leptonica natives from Debian apt and eng.traineddata from the official tesseract-ocr/tessdata repo (Apache-2.0, pinned commit) — see README's Third-party note for the AGPL attribution. Because PgsToSrt exits 0 even when OCR fails, the pipeline checks that a non-empty `.srt` exists rather than trusting the exit code.
 4. **Pipe fix** — every `|` in the SRT is replaced with `I` unconditionally (always on, no knob), then `=== DONE`.
 
 ## Known caveats (from user decisions)
