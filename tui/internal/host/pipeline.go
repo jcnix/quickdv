@@ -1,7 +1,7 @@
 // Package host: pipeline.go implements the transcode pipeline the TUI runs
 // directly (no bash, no nested docker). The TUI process — inside the quickdv
-// container — execs ffmpeg / dovi_tool / mkvmerge, streams their combined
-// output line by line, and drives the stage/progress the UI shows.
+// container — execs ffmpeg / dovi_tool / mkvmerge / PgsToSrt, streams their
+// combined output line by line, and drives the stage/progress the UI shows.
 //
 // Two entry points share the same orchestration:
 //   - RunPipeline: headless, synchronous, streams to an io.Writer.
@@ -32,6 +32,11 @@ type PipelineConfig struct {
 	GlobalQuality string
 	Pipeline      string // "dv" | "4k" | "subs"
 	SubTrack      int    // subs only: the PGS track's 0:s:<n> ordinal
+	// SubLang (subs only) is the selected PGS track's language as reported by
+	// probe (e.g. "eng"). The empty value means probe didn't report one and OCR
+	// falls back to eng; any other language fails the run up front — only the
+	// eng tessdata ships in the image.
+	SubLang string
 	// KeepSubs (dv/4k only) carries the input's subtitle tracks into the
 	// output. The zero value drops them — the default.
 	KeepSubs bool
@@ -223,9 +228,23 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 		return 1
 	}
 
-	// Skip if a non-empty output already exists.
-	if st, err := os.Stat(out); err == nil && st.Size() > 0 {
-		r.emit("SKIP (already exists): " + out)
+	// Skip only when every output a pipeline produces exists non-empty. Subs
+	// writes two files, so it needs both .sup and .srt — otherwise a failed OCR
+	// would be masked by an old .sup on re-run.
+	outputs := []string{out}
+	if cfg.Pipeline == "subs" {
+		outputs = append(outputs, subsSRTPath(out))
+	}
+	skipAll := true
+	for _, o := range outputs {
+		st, err := os.Stat(o)
+		if err != nil || st.Size() == 0 {
+			skipAll = false
+			break
+		}
+	}
+	if skipAll {
+		r.emit("SKIP (already exists): " + strings.Join(outputs, ", "))
 		return 0
 	}
 
@@ -252,7 +271,12 @@ func runPipeline(r *runner, cfg PipelineConfig, probe *ProbeResult) int {
 		_ = os.MkdirAll(cacheDir, 0o755)
 		return run4k(r, cfg, in, out, title, ffmpeg, cacheDir, hwDecode)
 	case "subs":
-		return runSubs(r, cfg, in, out, title, ffmpeg)
+		dotnet, e1 := toolBin("dotnet")
+		if e1 != nil {
+			r.emit("Error: " + e1.Error())
+			return 1
+		}
+		return runSubs(r, cfg, in, out, title, ffmpeg, dotnet)
 	}
 	return 0
 }
@@ -357,10 +381,28 @@ func run4k(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, cacheDir strin
 	return 0
 }
 
+// pgstosrtDLL is PgsToSrt's managed entry point in the image (see Dockerfile):
+// a framework-dependent .NET 8 build run via `dotnet`. Its default tessdata
+// dir ('tessdata' next to the executable) is where the pinned eng.traineddata
+// lands, so no --tesseractdata flag is needed.
+const pgstosrtDLL = "/opt/pgstosrt/PgsToSrt.dll"
+
 // runSubs extracts one PGS subtitle track (0:s:<SubTrack>) to a standalone
-// .sup file next to the input (or under cfg.OutDir). It copies the track (no
-// re-encode), writes to a temp file, and renames it into place on success.
-func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg string) int {
+// .sup file next to the input (or under cfg.OutDir), then OCRs it with
+// PgsToSrt into a sibling .srt and applies the always-on '|'-to-'I' fix. The
+// track copy is re-encode-free. English only: any other track language fails
+// the run up front, before anything is extracted — only eng tessdata ships in
+// the image, so warn-skip or wrong-model OCR would silently produce junk.
+func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg, dotnet string) int {
+	lang := strings.ToLower(strings.TrimSpace(cfg.SubLang))
+	switch lang {
+	case "", "eng", "en":
+		lang = "eng" // empty = probe reported no language; eng is the fallback
+	default:
+		r.emit("Error: track language '" + cfg.SubLang + "' is not supported — English (eng) only")
+		return 1
+	}
+
 	r.emit("=== EXTRACT: " + title + " (PGS subtitle track " + strconv.Itoa(cfg.SubTrack) + ")")
 	if c := r.step(ffmpeg,
 		"-hide_banner", "-loglevel", "warning",
@@ -372,8 +414,60 @@ func runSubs(r *runner, cfg PipelineConfig, in, out, title, ffmpeg string) int {
 		return c
 	}
 
+	srt := subsSRTPath(out)
+	r.emit("=== OCR: " + srt)
+	// The native-lib flags match the image's apt natives (libtesseract.so.5 /
+	// libleptonica.so.6); PgsToSrt's defaults (tesseract 4, liblept/lept 5)
+	// look for sonames that don't exist here and dlopen would fail.
+	if c := r.step(dotnet, pgstosrtDLL,
+		"--input", out, "--output", srt,
+		"--tesseractlanguage", lang,
+		"--tesseractversion", "5",
+		"--libleptname", "leptonica", "--libleptversion", "6",
+	); c != 0 {
+		return c
+	}
+	// PgsToSrt exits 0 even when OCR fails (verified: bogus input and native-
+	// load failure both land at exit 0), so the output file is the truth.
+	if st, err := os.Stat(srt); err != nil || st.Size() == 0 {
+		r.emit("Error: OCR produced no usable output: " + srt)
+		return 1
+	}
+
+	if n, err := fixPipesToI(srt); err != nil {
+		r.emit("Error: cannot post-process SRT: " + err.Error())
+		return 1
+	} else if n > 0 {
+		r.emit(fmt.Sprintf("Note: replaced %d '|' with 'I'", n))
+	}
+
 	r.emit("=== DONE: " + out)
 	return 0
+}
+
+// subsSRTPath returns the OCR'd SRT sibling of a .sup output path: same
+// directory and base name, with a .srt extension.
+func subsSRTPath(supPath string) string {
+	return strings.TrimSuffix(supPath, filepath.Ext(supPath)) + ".srt"
+}
+
+// fixPipesToI replaces every '|' in an OCR'd subtitle file with 'I' (the
+// same unconditional sed pgstosrt.sh ran) and returns how many replacements
+// it made. Tesseract regularly reads standalone capital-I glyphs as pipes
+// ("| know where Ringo is."), which are meaningless to viewers.
+func fixPipesToI(path string) (int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	n := strings.Count(string(data), "|")
+	if n == 0 {
+		return 0, nil
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "|", "I")), 0o644); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // normalizeTitle applies the same sanitization the old scripts did: newlines

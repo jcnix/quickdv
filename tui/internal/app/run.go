@@ -59,8 +59,9 @@ func (m *Model) pump() tea.Cmd {
 }
 
 // parseLine tracks pipeline progress from the script output:
-// the dv script prints "Step N:" markers (the 4k script prints "=== ENCODE"),
-// and ffmpeg prints -stats lines while encoding.
+// the dv script prints "Step N:" markers (the 4k pipeline prints "=== ENCODE",
+// subs "=== EXTRACT" then "=== OCR"), and ffmpeg prints -stats lines while
+// encoding.
 func (m *Model) parseLine(line string) {
 	switch {
 	case strings.HasPrefix(line, "Step 1:"):
@@ -79,6 +80,9 @@ func (m *Model) parseLine(line string) {
 		m.progress = 0
 	case strings.HasPrefix(line, "=== EXTRACT"):
 		m.stage = 1
+		m.progress = -1
+	case strings.HasPrefix(line, "=== OCR"):
+		m.stage = 2
 		m.progress = -1
 	case strings.HasPrefix(line, "=== DONE"):
 		m.stage = 5
@@ -154,7 +158,7 @@ func (m *Model) viewRun() string {
 	var b strings.Builder
 	verb := "transcoding"
 	if m.pipeline == "subs" {
-		verb = "extracting PGS subtitles"
+		verb = "converting PGS subtitles"
 	}
 	b.WriteString(titleStyle.Render(fmt.Sprintf("%s — %s (%s)", verb, short(m.inputPath), m.pipeline)))
 	b.WriteString("\n  ")
@@ -162,7 +166,7 @@ func (m *Model) viewRun() string {
 	case "dv":
 		b.WriteString(m.stageLine([]string{"1 RPU", "2 ENCODE", "3 INJECT", "4 MUX"}))
 	case "subs":
-		b.WriteString(m.stageLine([]string{"EXTRACT"}))
+		b.WriteString(m.stageLine([]string{"EXTRACT", "OCR"}))
 	default:
 		b.WriteString(m.stageLine([]string{"ENCODE"}))
 	}
