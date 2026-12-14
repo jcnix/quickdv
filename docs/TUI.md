@@ -85,7 +85,8 @@ Interactive flow:
    dir).
 2. **Pipeline** — the input is ffprobed (the same DV check `test/run_test.sh`
    uses). DV P7 → preselects `dv`; anything else → `4k`. The third option,
-   `subs`, extracts one PGS subtitle track to a `.sup`. Move with ↑↓/←→.
+   `subs`, extracts one PGS subtitle track to a `.sup` + OCR'd `.srt`. Move
+   with ↑↓/←→.
 3. **Settings** — for `dv`/`4k`: `preset`, `global_quality`, `encoder`,
    `output dir`, `subs` (pre-filled from the built-in defaults; a cleared
    field falls back to the default, and an empty output dir means "next to
@@ -97,13 +98,14 @@ Interactive flow:
 4. **PGS track picker** (`subs` only) — lists the input's PGS subtitle
    tracks (`hdmv_pgs_subtitle`) as `PGS [lang] Title`; text subtitle tracks
    are not listed. Pick one with ↑↓, enter to extract. The output is written
-   next to the input as `{title}.sup` (stream-copied, no re-encode).
+   next to the input as `{title}.sup` (stream-copied, no re-encode) plus an
+   OCR'd `.srt` (English tracks only — any other language fails the run).
 5. **Run** — runs the pipeline in-process: for `dv` it is
    RPU-extract → encode → RPU-inject → mux (4 stages); for `4k` a single
-   encode+copy; for `subs` a single stream-copy extract (no progress bar,
-   since there is no encode). A progress bar tracks the ffmpeg `-stats` lines
-   during the encode step of `dv`/`4k`. `q` cancels by killing the active
-   child's process group.
+   encode+copy; for `subs` a stream-copy extract followed by PgsToSrt OCR (no
+   progress bar, since there is no encode). A progress bar tracks the ffmpeg
+   `-stats` lines during the encode step of `dv`/`4k`. `q` cancels by killing
+   the active child's process group.
 6. **Result** — done / skipped (output already exists) / failed / cancelled,
    with the tail of the log.
 

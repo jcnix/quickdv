@@ -57,7 +57,7 @@ var pipelineOpts = []struct {
 }{
 	{"4k", "4k   — plain 4K HEVC (no DV)"},
 	{"dv", "dv   — Dolby Vision P7 → P8.1"},
-	{"subs", "subs — extract a PGS subtitle track → .sup"},
+	{"subs", "subs — extract PGS track → .sup + .srt (OCR)"},
 }
 
 // pipelineIndex returns the position of id in pipelineOpts (0 when not found).
@@ -108,7 +108,7 @@ type Model struct {
 	stream    *host.Stream
 	streamErr error
 	logBuf    []string
-	stage     int     // per pipeline: 0=starting, 1..4 dv steps, 1=encode (4k), 5=done
+	stage     int     // per pipeline: 0=starting, 1..4 dv steps / 1-2 subs (EXTRACT/OCR) / 1=encode (4k), 5=done
 	progress  float64 // 0..1, -1 = unknown
 	skipped   bool
 
@@ -447,7 +447,7 @@ func (m *Model) viewSubs() string {
 			b.WriteString("\n    " + label)
 		}
 	}
-	b.WriteString("\n\n  " + hintStyle.Render("↑↓ select · enter extract → .sup · esc back"))
+	b.WriteString("\n\n  " + hintStyle.Render("↑↓ select · enter extract → .sup + .srt (OCR) · esc back"))
 	return b.String()
 }
 
@@ -463,8 +463,9 @@ func subTrackLabel(s host.PGSSubtitle) string {
 	return label
 }
 
-// startSubsRun launches the PGS extraction pipeline and moves to the run
-// screen. The selected track's 0:s:<Index> ordinal is passed to ffmpeg.
+// startSubsRun launches the PGS extraction + OCR pipeline and moves to the run
+// screen. The selected track's 0:s:<Index> ordinal goes to ffmpeg; its language
+// goes to the English-only OCR gate (empty falls back to eng there).
 func (m *Model) startSubsRun() (tea.Model, tea.Cmd) {
 	tr := m.subs[m.subSel]
 	cfg := host.PipelineConfig{
@@ -473,6 +474,7 @@ func (m *Model) startSubsRun() (tea.Model, tea.Cmd) {
 		OutDir:   "", // next to the input
 		Pipeline: "subs",
 		SubTrack: tr.Index,
+		SubLang:  tr.Language,
 	}
 	stream, err := host.StartPipeline(cfg, m.probe)
 	if err != nil {

@@ -18,8 +18,9 @@ every runtime dependency — lives in one Docker image.
 - **Plain HEVC re-encode** — re-encodes rips with hardware-accelerated Quick
   Sync, without any Dolby Vision processing; audio (and optionally subtitles)
   are copied over as-is. For non-DV sources, or to drop DV entirely.
-- **Subtitle extraction** — pulls a PGS subtitle track out of a rip into a
-  standalone `.sup` file (interactive mode only).
+- **Subtitle conversion** — pulls a PGS subtitle track out of a rip into a
+  standalone `.sup` file and OCRs it into a companion `.srt` with PgsToSrt
+  (English only; interactive mode only).
 
 See `docs/SPEC.md` for the full details.
 
@@ -27,7 +28,8 @@ See `docs/SPEC.md` for the full details.
 
 - `Dockerfile` — multi-stage: static Go build of the TUI → debian:trixie
   runtime with the pinned QSV stack (BtbN ffmpeg, dovi_tool, mkvtoolnix,
-  oneVPL/iHD shared libs — all sha256-verified).
+  PgsToSrt + .NET 8 runtime + tesseract libs, oneVPL/iHD shared libs — all
+  hash-verified).
 - `deploy/` — `config.sh` (all the knobs), the `quickdv` host launcher, and
   `scripts/trim_60.sh` (cut a 60s test clip from a rip).
 - `deploy.sh` — builds the image locally and ships it to the GPU host
@@ -49,9 +51,9 @@ See `docs/SPEC.md` for the full details.
 - A **media directory** of DV Profile 7 rips, mounted at `/data` inside the
   container.
 
-The image is self-contained — ffmpeg, dovi_tool, mkvtoolnix, and the QSV driver
-stack all ship inside it — so the host needs nothing beyond a container runtime
-and a working GPU.
+The image is self-contained — ffmpeg, dovi_tool, mkvtoolnix, PgsToSrt (with
+its .NET runtime), and the QSV driver stack all ship inside it — so the host
+needs nothing beyond a container runtime and a working GPU.
 
 ## Quick start
 
@@ -86,3 +88,13 @@ cd tui && go test ./...
 
 Unit tests cover config loading, ffprobe/subtitle parsing, and the TUI screen
 state machine.
+
+## Third-party
+
+- **PgsToSrt** ([Tentacule/PgsToSrt](https://github.com/Tentacule/PgsToSrt),
+  AGPL-3.0) — the PGS→SRT OCR behind the `subs` pipeline, bundled unmodified
+  from its pinned GitHub release. Fine for personal use; if this image is ever
+  distributed, it bundles an AGPL component (upstream source is public, so
+  compliance = attribution + link to it). Its eng language data comes from the
+  official [tesseract-ocr/tessdata](https://github.com/tesseract-ocr/tessdata)
+  repo (Apache-2.0).
