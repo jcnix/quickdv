@@ -1,0 +1,116 @@
+name: Cleanup closed-PR images
+
+# Weekly sweep of the ghcr package that deletes every version whose tags are
+# all pr-* AND whose pull request is closed. Open PRs, non-pr tags (future
+# main/latest), untagged versions, and versions whose PR state can't be
+# determined are all left alone. No time-based policy — deletion is driven
+# purely by PR state.
+
+on:
+  schedule:
+    - cron: "30 5 * * 1" # Mondays 05:30 UTC
+  workflow_dispatch: {}
+
+permissions:
+  packages: write # delete package versions
+  pull-requests: read # check PR state before deleting
+
+concurrency:
+  group: cleanup-pr-images
+  cancel-in-progress: false
+
+env:
+  OWNER: ${{ github.repository_owner }}
+  PACKAGE: quickdv # ghcr package name — does not follow a repo rename
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete images whose PR is closed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          LIST_PATH="users/${OWNER}/packages/container/${PACKAGE}/versions"
+          DELETE_BASE="${LIST_PATH}"
+
+          # A version is a candidate iff it has at least one tag and *every*
+          # tag looks like pr-<number> or pr-<number>-<suffix> (so a version
+          # that also carries latest/main is never touched). Emits "id<TAB>pr".
+          filter='
+            .[]
+            | (.metadata.container.tags // .tags // []) as $tags
+            | select(($tags | length) > 0)
+            | select($tags | map(test("^pr-[0-9]+(-.+)?$")) | all)
+            | [(.id | tostring), ($tags[0] | capture("^pr-(?<n>[0-9]+)").n | tostring)]
+            | @tsv
+          '
+
+          declare -A pr_state=()   # pr number -> open|closed|UNKNOWN (cached)
+          deleted=0 kept=0 failed=0
+
+          page=1
+          while :; do
+            if ! resp="$(gh api "${LIST_PATH}?per_page=100&page=${page}" 2>/tmp/gh-err.txt)"; then
+              # A missing package means no PR images were ever pushed: no-op.
+              if [[ $page -eq 1 ]] && grep -q "404" /tmp/gh-err.txt; then
+                echo "Package ${OWNER}/${PACKAGE} not found (no images pushed yet); nothing to do."
+                exit 0
+              fi
+              echo "::error::failed to list package versions (page ${page})"
+              cat /tmp/gh-err.txt >&2
+              exit 1
+            fi
+            count="$(jq length <<<"${resp}")"
+
+            while IFS=$'\t' read -r id pr; do
+              [[ -n "${id}" ]] || continue
+
+              # PR state, fetched once per number and cached for the run.
+              if [[ -z "${pr_state[${pr}]+x}" ]]; then
+                if st="$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq .state 2>/dev/null)"; then
+                  pr_state["${pr}"]="${st}"
+                else
+                  pr_state["${pr}"]="UNKNOWN"
+                fi
+              fi
+
+              case "${pr_state[${pr}]}" in
+                closed)
+                  if gh api -X DELETE "${DELETE_BASE}/${id}" >/dev/null 2>/tmp/del-err.txt; then
+                    deleted=$((deleted + 1))
+                    echo "Deleted version ${id} (PR #${pr} closed)"
+                  elif grep -q "404" /tmp/del-err.txt; then
+                    # Already gone (e.g. removed by a concurrent run) — idempotent.
+                    deleted=$((deleted + 1))
+                    echo "Version ${id} already gone (PR #${pr})"
+                  else
+                    failed=$((failed + 1))
+                    echo "::warning::failed to delete version ${id} (PR #${pr})"
+                    cat /tmp/del-err.txt >&2 || true
+                  fi
+                  ;;
+                open)
+                  kept=$((kept + 1))
+                  echo "Keeping version ${id} (PR #${pr} still open)"
+                  ;;
+                *)
+                  kept=$((kept + 1))
+                  echo "Keeping version ${id} (PR #${pr} state unknown)"
+                  ;;
+              esac
+            done < <(jq -r "${filter}" <<<"${resp}")
+
+            [[ "${count}" -lt 100 ]] && break
+            page=$((page + 1))
+          done
+
+          echo "Cleanup done: ${deleted} deleted, ${kept} kept, ${failed} failed."
+          if (( failed > 0 )); then
+            exit 1
+          fi
+
